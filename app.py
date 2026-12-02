@@ -425,44 +425,110 @@ with tab_compare:
 with tab_real:
     st.markdown("##### Track B: Unpaired Real & Vintage Photographs")
     st.caption(
-        "Evaluation on authentic historical photography without synthetic ground truth. "
+        "Evaluation on authentic real-world & historical photography without synthetic ground truth. "
         "In accordance with academic standards, no artificial PSNR/SSIM numbers are reported for unpaired images."
     )
 
     photos = get_real_photos()
 
+    TRACK_B_GUIDES = {
+        "dust_speckled_cameraman.png": (
+            "Impulse Dust, Speckles & Film Defects",
+            "Median Filter (window 3×3)",
+        ),
+        "defocus_blur.png": (
+            "Real Optical Lens Defocus Blur",
+            "Wiener Filter — Optical Defocus (K=7 or 9, σ=1.6–2.2, K_nsr=0.01)",
+        ),
+        "grainy_lunar_1960s.png": (
+            "Continuous Photographic Film Grain",
+            "Gaussian Filter (K=5, σ=1.0)",
+        ),
+        "motion_blurred_clock.png": (
+            "Directional Camera-Shake Motion Blur",
+            "Wiener Filter — Camera-Shake Motion Deblur (L=13, Angle=15°, K_nsr=0.01)",
+        ),
+        "scanned_vintage_page.png": (
+            "Paper Speckles & Scanner Dust",
+            "Median Filter (window 3×3)",
+        ),
+        "archival_currency_coins.png": (
+            "Metallic Surface Grain & Lighting Noise",
+            "Gaussian Filter (K=3, σ=0.8) or Median Filter 3×3",
+        ),
+        "12.jpg": (
+            "Aged Print: Fine Emulsion Speckles, Paper Texture & Large Stains",
+            "Median Filter (window 3×3) or Gaussian Filter (K=3, σ=0.5) to preserve facial detail; avoid 5×5+ which over-smooths texture",
+        ),
+    }
+
     c_sel1, c_sel2 = st.columns([1, 1])
     with c_sel1:
-        photo_choice = st.selectbox("Select Historical Photograph:", list(photos.keys()))
-        raw_photo = load_image(photos[photo_choice], as_gray=True)
+        real_upload = st.file_uploader(
+            "Upload your own degraded real/old photo (optional):",
+            type=["png", "jpg", "jpeg", "bmp"],
+            key="real_upload",
+        )
+        photo_choice = st.selectbox("Or select from Track B dataset:", list(photos.keys()))
+        if real_upload is not None:
+            raw_photo = decode_uploaded_file(real_upload, as_gray=False)
+            photo_label = real_upload.name
+        else:
+            raw_photo = load_image(photos[photo_choice], as_gray=False)
+            photo_label = photo_choice
+            if photo_choice in TRACK_B_GUIDES:
+                deg_hint, rec_hint = TRACK_B_GUIDES[photo_choice]
+                st.info(f"**Detected Degradation:** {deg_hint}  \n**Recommended Filter:** {rec_hint}")
 
     with c_sel2:
         v_filter = st.selectbox(
-            "Select Appropriate Classical Restoration:",
+            "Select Classical Restoration Algorithm:",
             [
-                "Median Filter 3×3 (Dust, Speckles & Film Grain)",
-                "Wiener Filter (Lens Defocus & Softness Deblur)",
-                "Gaussian Filter (Continuous Emulsion Grain Smoothing)",
+                "Median Filter (Dust, Speckles & Impulse Defects)",
+                "Gaussian Filter (Continuous Film Grain & Sensor Noise)",
+                "Mean (Box) Filter (Baseline Spatial Averaging)",
+                "Wiener Filter — Optical Defocus Deblur",
+                "Wiener Filter — Camera-Shake Motion Deblur",
             ],
+            key="real_filter",
         )
 
-    if "Median" in v_filter:
-        restored_photo, t_photo = time_function(apply_median_filter, raw_photo, kernel_size=3)
-        improvement = "Suppressed photographic emulsion grain and sensor dust spots while preserving character and edge boundaries."
-        tradeoff = "Very fine sub-pixel micro-scratches are slightly smoothed."
-    elif "Wiener" in v_filter:
-        psf_v = create_gaussian_kernel(kernel_size=5, sigma=1.0)
-        restored_photo, t_photo = time_function(apply_wiener_filter, raw_photo, psf_v, K=0.03)
-        improvement = "Sharpens lens softness and enhances facial and geometric contours."
-        tradeoff = "May introduce subtle ringing if blur kernel estimate deviates from physical optics."
-    else:
-        restored_photo, t_photo = time_function(apply_gaussian_filter, raw_photo, kernel_size=3, sigma=0.8)
-        improvement = "Suppresses high-frequency photographic grain."
-        tradeoff = "Slightly softens high-contrast edges."
+        if "Median" in v_filter:
+            rk_med = st.select_slider("Median Window Size:", options=[3, 5, 7], value=3, key="real_med_k")
+            restored_photo, t_photo = time_function(apply_median_filter, raw_photo, kernel_size=rk_med)
+            improvement = "Suppressed isolated dust spots, scanner speckles, and impulse defects while preserving sharp edges."
+            tradeoff = "Very fine 1-pixel textures or thin punctuation marks may be slightly smoothed."
+        elif "Gaussian" in v_filter:
+            rk_gau = st.select_slider("Gaussian Kernel Size:", options=[3, 5, 7], value=5, key="real_gau_k")
+            rs_gau = st.slider("Gaussian Sigma (σ):", 0.5, 2.5, 1.0, step=0.1, key="real_gau_s")
+            restored_photo, t_photo = time_function(apply_gaussian_filter, raw_photo, kernel_size=rk_gau, sigma=rs_gau)
+            improvement = "Smoothed continuous high-frequency photographic emulsion grain and sensor noise."
+            tradeoff = "Slightly softens high-contrast edges and fine surface textures."
+        elif "Mean" in v_filter:
+            rk_mean = st.select_slider("Averaging Window Size:", options=[3, 5, 7], value=3, key="real_mean_k")
+            restored_photo, t_photo = time_function(apply_mean_filter, raw_photo, kernel_size=rk_mean)
+            improvement = "Reduced random noise energy uniformly across smooth regions."
+            tradeoff = "Noticeably blurs edges more than Gaussian smoothing due to equal box weights."
+        elif "Optical Defocus" in v_filter:
+            rd_sz = st.select_slider("Estimated Defocus PSF Size:", options=[3, 5, 7, 9], value=7, key="real_def_k")
+            rd_sg = st.slider("Estimated Defocus Sigma (σ):", 0.5, 3.0, 1.6, step=0.1, key="real_def_s")
+            rd_k = st.select_slider("Wiener Noise-to-Signal Ratio (K):", options=[0.001, 0.005, 0.01, 0.02, 0.05, 0.1], value=0.01, key="real_def_nsr")
+            psf_v = create_gaussian_kernel(kernel_size=rd_sz, sigma=rd_sg)
+            restored_photo, t_photo = time_function(apply_wiener_filter, raw_photo, psf_v, K=rd_k)
+            improvement = "Recovered out-of-focus lens softness and restored sharper facial, text, and object contours."
+            tradeoff = "Slight ringing or amplified grain may appear if estimated PSF differs from true lens optics."
+        else:  # Wiener Motion Deblur
+            rm_len = st.slider("Estimated Motion Length (px):", 3, 25, 13, step=2, key="real_mot_l")
+            rm_ang = st.slider("Estimated Motion Angle (°):", 0.0, 180.0, 15.0, step=5.0, key="real_mot_a")
+            rm_k = st.select_slider("Wiener Noise-to-Signal Ratio (K):", options=[0.001, 0.005, 0.01, 0.02, 0.05, 0.1], value=0.01, key="real_mot_nsr")
+            psf_m = create_motion_blur_kernel(length=rm_len, angle=rm_ang)
+            restored_photo, t_photo = time_function(apply_wiener_filter, raw_photo, psf_m, K=rm_k)
+            improvement = "Reversed directional camera-shake smearing and restored crisp edges along the motion axis."
+            tradeoff = "Boundary ripples or faint echo artifacts appear if motion length/angle estimate is imprecise."
 
     col_view_orig, col_view_rest = st.columns(2)
     with col_view_orig:
-        st.caption(f"Archival Original: {photo_choice}")
+        st.caption(f"Real / Archival Original: {photo_label}")
         st.image(raw_photo, use_container_width=True)
     with col_view_rest:
         st.caption(f"Restored ({v_filter.split('(')[0].strip()}) — Latency: {t_photo:.2f} ms")
@@ -470,6 +536,12 @@ with tab_real:
 
     st.markdown(f"**Observed Improvement:** {improvement}")
     st.markdown(f"**Physical Trade-off / Remaining Artifacts:** {tradeoff}")
+    st.download_button(
+        "Download Track B Restored Image (.PNG)",
+        data=array_to_bytes(restored_photo),
+        file_name=f"restored_track_b_{photo_label}.png",
+        mime="image/png",
+    )
 
 
 # =============================================================================
