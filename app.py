@@ -453,12 +453,12 @@ with tab_real:
             "Median Filter (window 3×3)",
         ),
         "archival_currency_coins.png": (
-            "Metallic Surface Grain & Lighting Noise",
-            "Gaussian Filter (K=3, σ=0.8) or Median Filter 3×3",
+            "Mild Optical Softness & Metallic Surface Detail",
+            "Wiener Filter — Optical Defocus (PSF=5, σ=0.60, K_nsr=0.001)",
         ),
         "12.jpg": (
-            "Aged Print: Fine Emulsion Speckles, Paper Texture & Large Stains",
-            "Median Filter (window 3×3) or Gaussian Filter (K=3, σ=0.5) to preserve facial detail; avoid 5×5+ which over-smooths texture",
+            "Aged Print: Mild Softness, Emulsion Speckles & Large Stains",
+            "Wiener Filter — Optical Defocus (PSF=3 or 5, σ=0.6–0.8, K_nsr=0.05–0.1) for facial sharpness, or Median 3×3 / Gaussian (K=3, σ=0.5) for speckles",
         ),
     }
 
