@@ -418,6 +418,7 @@ with tab_compare:
         ax.axis("off")
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
         st.pyplot(fig)
+        plt.close(fig)
 
 
 # =============================================================================
