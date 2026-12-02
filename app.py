@@ -33,6 +33,7 @@ from src.frequency.wiener_filter import apply_wiener_filter
 from src.evaluation.psnr import compute_psnr, compute_mse
 from src.evaluation.ssim import compute_custom_ssim, compute_reference_ssim
 from src.evaluation.runtime import time_function
+from src.evaluation.benchmarking import evaluate_restoration
 
 # -----------------------------------------------------------------------------
 # Configuration & Professional Academic Theme
@@ -553,6 +554,104 @@ with tab_benchmarks:
     subtab_bench, subtab_fft = st.tabs(["Track A Quantitative Benchmark Data", "2D Discrete Fourier Transform Analysis"])
 
     with subtab_bench:
+        st.markdown("**1. Live Benchmark Generator (Any Image)**")
+        st.caption("Select any benchmark image or upload your own clean reference image to run a live degradation-and-restoration benchmark.")
+
+        samples_bench = get_samples()
+        b_col1, b_col2 = st.columns([1.2, 1])
+        with b_col1:
+            bench_pick = st.selectbox(
+                "Select Image to Benchmark:",
+                list(samples_bench.keys()),
+                key="bench_img_sel",
+            )
+        with b_col2:
+            bench_upload = st.file_uploader(
+                "Or upload a clean reference image:",
+                type=["png", "jpg", "jpeg", "bmp"],
+                key="bench_upload",
+            )
+
+        if st.button("Run Live Benchmark on Selected Image", type="primary", key="run_live_bench"):
+            if bench_upload is not None:
+                ref_img = decode_uploaded_file(bench_upload, as_gray=False)
+                ref_name = bench_upload.name
+            else:
+                ref_img = load_image(samples_bench[bench_pick], as_gray=False)
+                ref_name = bench_pick
+
+            # Guard against huge uploads slowing down live benchmarking
+            if ref_img.shape[0] > 512 or ref_img.shape[1] > 512:
+                scale = 512.0 / max(ref_img.shape[0], ref_img.shape[1])
+                ref_img = cv2.resize(ref_img, (int(ref_img.shape[1] * scale), int(ref_img.shape[0] * scale)))
+
+            with st.spinner(f"Running classical benchmark suite on {ref_name}..."):
+                records = []
+
+                # 1. Gaussian Noise (sigma=0.08)
+                deg_gn = add_gaussian_noise(ref_img, sigma=0.08, seed=42)
+                for m_name, fn, kw in [
+                    ("Mean Filter 3×3", apply_mean_filter, {"kernel_size": 3}),
+                    ("Gaussian Filter (K=5, σ=1.0)", apply_gaussian_filter, {"kernel_size": 5, "sigma": 1.0}),
+                    ("Median Filter 3×3", apply_median_filter, {"kernel_size": 3}),
+                ]:
+                    res, ms = time_function(fn, deg_gn, **kw)
+                    rec = evaluate_restoration(ref_img, deg_gn, res, m_name, ms, {"degradation": "Gaussian Noise (σ=0.08)", **kw})
+                    rec["degradation"] = "Gaussian Noise (σ=0.08)"
+                    records.append(rec)
+
+                # 2. Salt-and-Pepper Noise (8%)
+                deg_sp = add_salt_and_pepper_noise(ref_img, density=0.08, seed=42)
+                for m_name, fn, kw in [
+                    ("Mean Filter 3×3", apply_mean_filter, {"kernel_size": 3}),
+                    ("Gaussian Filter (K=5, σ=1.0)", apply_gaussian_filter, {"kernel_size": 5, "sigma": 1.0}),
+                    ("Median Filter 3×3", apply_median_filter, {"kernel_size": 3}),
+                ]:
+                    res, ms = time_function(fn, deg_sp, **kw)
+                    rec = evaluate_restoration(ref_img, deg_sp, res, m_name, ms, {"degradation": "Salt & Pepper (8%)", **kw})
+                    rec["degradation"] = "Salt & Pepper (8%)"
+                    records.append(rec)
+
+                # 3. Motion Blur (L=11, 45 deg) + Noise
+                psf_m = create_motion_blur_kernel(length=11, angle=45.0)
+                deg_mb = add_gaussian_noise(apply_motion_blur(ref_img, length=11, angle=45.0), sigma=0.01, seed=42)
+                for m_name, fn, args, kw in [
+                    ("Direct Inverse Filter", apply_inverse_filter, (deg_mb, psf_m), {"threshold": None}),
+                    ("Wiener Filter (K=0.01)", apply_wiener_filter, (deg_mb, psf_m), {"K": 0.01}),
+                ]:
+                    res, ms = time_function(fn, *args, **kw)
+                    rec = evaluate_restoration(ref_img, deg_mb, res, m_name, ms, {"degradation": "Motion Blur (L=11, 45°)", **kw})
+                    rec["degradation"] = "Motion Blur (L=11, 45°)"
+                    records.append(rec)
+
+                # 4. Gaussian Defocus Blur (K=7, sigma=1.5) + Noise
+                psf_g = create_gaussian_kernel(kernel_size=7, sigma=1.5)
+                deg_gb = add_gaussian_noise(apply_gaussian_blur(ref_img, kernel_size=7, sigma=1.5), sigma=0.01, seed=42)
+                for m_name, fn, args, kw in [
+                    ("Direct Inverse Filter", apply_inverse_filter, (deg_gb, psf_g), {"threshold": None}),
+                    ("Wiener Filter (K=0.01)", apply_wiener_filter, (deg_gb, psf_g), {"K": 0.01}),
+                ]:
+                    res, ms = time_function(fn, *args, **kw)
+                    rec = evaluate_restoration(ref_img, deg_gb, res, m_name, ms, {"degradation": "Gaussian Defocus (K=7, σ=1.5)", **kw})
+                    rec["degradation"] = "Gaussian Defocus (K=7, σ=1.5)"
+                    records.append(rec)
+
+                cols = ["degradation", "method", "psnr_degraded", "psnr_restored", "delta_psnr", "ssim_degraded", "ssim_restored", "delta_ssim", "runtime_ms"]
+                st.session_state["live_bench_df"] = pd.DataFrame(records)[cols]
+                st.session_state["live_bench_name"] = ref_name
+
+        if "live_bench_df" in st.session_state:
+            st.success(f"Live benchmark results for **{st.session_state['live_bench_name']}** ({len(st.session_state['live_bench_df'])} runs):")
+            st.dataframe(st.session_state["live_bench_df"], use_container_width=True)
+            st.download_button(
+                "Download Live Benchmark (.CSV)",
+                data=st.session_state["live_bench_df"].to_csv(index=False).encode("utf-8"),
+                file_name=f"benchmark_{st.session_state['live_bench_name']}.csv",
+                mime="text/csv",
+            )
+
+        st.markdown("---")
+        st.markdown("**2. Pre-Computed 33-Run Comprehensive Benchmark (synthetic_scene.png)**")
         csv_file = RESULTS_DIR / "quantitative_experiments.csv"
         if csv_file.exists():
             df = pd.read_csv(csv_file)
