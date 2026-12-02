@@ -554,7 +554,7 @@ with tab_benchmarks:
     subtab_bench, subtab_fft = st.tabs(["Track A Quantitative Benchmark Data", "2D Discrete Fourier Transform Analysis"])
 
     with subtab_bench:
-        st.markdown("**1. Live Benchmark Generator (Any Image)**")
+        st.markdown("**Live Quantitative Benchmark Generator**")
         st.caption("Select any benchmark image or upload your own clean reference image to run a live degradation-and-restoration benchmark.")
 
         samples_bench = get_samples()
@@ -649,20 +649,6 @@ with tab_benchmarks:
                 file_name=f"benchmark_{st.session_state['live_bench_name']}.csv",
                 mime="text/csv",
             )
-
-        st.markdown("---")
-        st.markdown("**2. Pre-Computed 33-Run Comprehensive Benchmark (synthetic_scene.png)**")
-        csv_file = RESULTS_DIR / "quantitative_experiments.csv"
-        if csv_file.exists():
-            df = pd.read_csv(csv_file)
-            st.caption(f"Displaying {len(df)} systematic experimental benchmark runs across Gaussian noise, Salt & Pepper noise, and Motion blur:")
-            st.dataframe(df, use_container_width=True)
-
-            summary_img = RESULTS_DIR / "track_a_visual_summary.png"
-            if summary_img.exists():
-                st.image(str(summary_img), caption="Track A Controlled Benchmark Visual Summary", use_container_width=True)
-        else:
-            st.warning("Benchmark CSV not found. Run experiments/run_experiments.py to generate data.")
 
     with subtab_fft:
         samples = get_samples()
